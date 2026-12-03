@@ -1113,6 +1113,32 @@ class TestJSON:
         with pytest.raises(BadRequest):
             request.get_json()
 
+    def test_cache_key(self):
+        value = {"a": 1}
+        request = wrappers.Request.from_values(json=value, content_type="text/plain")
+
+        # A forced read must not satisfy a normal read of the same request.
+        assert request.get_json(force=True) == value
+
+        # Cache the request's mimetype before changing it.
+        assert request.mimetype == "text/plain"
+
+        with pytest.raises(UnsupportedMediaType):
+            request.get_json()
+
+        # Each read mode is cached independently.
+        assert request.get_json(force=True) == value
+
+        # Changing the media type is a different cache entry, so it is
+        # checked again rather than returning the previous result.
+        request.environ["CONTENT_TYPE"] = "application/json"
+        assert request.get_json() == value
+
+        request.environ["CONTENT_TYPE"] = "text/plain"
+
+        with pytest.raises(UnsupportedMediaType):
+            request.get_json()
+
 
 def test_response_coop():
     response = wrappers.Response("Hello World")

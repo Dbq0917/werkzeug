@@ -20,6 +20,7 @@ from ..exceptions import RequestEntityTooLarge
 from ..exceptions import UnsupportedMediaType
 from ..formparser import _FormDataParser
 from ..formparser import _make_stream_factory
+from ..http import parse_options_header
 from ..sansio.request import Request as _SansIORequest
 from ..utils import cached_property
 from ..wsgi import _FileWrapper
@@ -145,6 +146,7 @@ class Request(_SansIORequest):
         )
         self.environ = environ
         self.shallow = shallow
+        self._cached_json: dict[tuple[bool, bool, str], t.Any] = {}
 
         if populate_request is not None:
             import warnings
@@ -831,9 +833,22 @@ class Request(_SansIORequest):
         """
         return self.get_json()
 
-    # Cached values for ``(silent=False, silent=True)``. Initialized
-    # with sentinel values.
-    _cached_json: tuple[t.Any, t.Any] = (Ellipsis, Ellipsis)
+    # Cached JSON results for ``(force, silent, mimetype)`` combinations.
+    _cached_json: dict[tuple[bool, bool, str], t.Any]
+
+    def _get_json_mimetype(self) -> str:
+        # Use the cached value if the header hasn't changed, which also
+        # respects an explicit assignment to ``mimetype``. Otherwise parse the
+        # current header, so changing the media type gets a new cache key.
+        raw = self.headers.get("Content-Type")
+
+        if "mimetype" in self.__dict__:
+            cached_raw = self.__dict__.get("Content-Type")
+
+            if "Content-Type" not in self.__dict__ or cached_raw == raw:
+                return self.__dict__["mimetype"]  # type: ignore[no-any-return]
+
+        return parse_options_header(raw)[0].lower()
 
     @t.overload
     def get_json(
@@ -862,20 +877,37 @@ class Request(_SansIORequest):
         :param cache: Store the parsed JSON to return for subsequent
             calls.
 
+        .. versionchanged:: 3.2
+            The cache key includes the ``force`` and ``silent`` arguments and
+            the request mimetype. Changing any of them parses again.
+
         .. versionchanged:: 2.3
             Raise a 415 error instead of 400.
 
         .. versionchanged:: 2.1
             Raise a 400 error if the content type is incorrect.
         """
-        if cache and self._cached_json[silent] is not Ellipsis:
-            return self._cached_json[silent]
+        mimetype = self._get_json_mimetype()
+        key = (force, silent, mimetype)
 
-        if not (force or self.is_json):
-            if not silent:
-                return self.on_json_loading_failed(None)
+        if cache and key in self._cached_json:
+            return self._cached_json[key]
+
+        if not (
+            force
+            or mimetype == "application/json"
+            or mimetype.startswith("application/")
+            and mimetype.endswith("+json")
+        ):
+            if silent:
+                rv = None
             else:
-                return None
+                rv = self.on_json_loading_failed(None)
+
+            if cache:
+                self._cached_json[key] = rv
+
+            return rv
 
         data = self.get_data(cache=cache)
 
@@ -884,19 +916,11 @@ class Request(_SansIORequest):
         except ValueError as e:
             if silent:
                 rv = None
-
-                if cache:
-                    normal_rv, _ = self._cached_json
-                    self._cached_json = (normal_rv, rv)
             else:
                 rv = self.on_json_loading_failed(e)
 
-                if cache:
-                    _, silent_rv = self._cached_json
-                    self._cached_json = (rv, silent_rv)
-        else:
-            if cache:
-                self._cached_json = (rv, rv)
+        if cache:
+            self._cached_json[key] = rv
 
         return rv
 
