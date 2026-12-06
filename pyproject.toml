@@ -95,7 +95,10 @@ testpaths = ["tests"]
 filterwarnings = [
     "error",
 ]
-markers = ["dev_server: tests that start the dev server"]
+markers = [
+    "dev_server: tests that start the dev server",
+    "release: static release index, atomic rotation and crash recovery tests",
+]
 
 [tool.coverage.run]
 branch = true

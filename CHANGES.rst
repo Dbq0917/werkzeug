@@ -3,6 +3,13 @@
 Version 3.2.0
 -------------
 
+-   Add ``werkzeug.release`` with ``ReleaseManager`` and
+    ``werkzeug.middleware.release.ReleaseMiddleware`` for atomic, shared
+    static-asset releases: a row-based index is switched atomically, two
+    servers share one index and converge on the next request, interrupted
+    publishes recover to the previous set or a legacy flat layout, bad
+    index rows are quarantined and the index self-heals, and the rotation
+    history plus per-server versions are exposed at the status endpoint.
 -   Drop support for Python 3.9 and 3.10. :pr:`3098`
 -   Remove previous deprecated code: :pr:`3099`
 
